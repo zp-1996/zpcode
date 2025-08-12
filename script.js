@@ -3,7 +3,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const tileContainer = document.getElementById('tile-container');
     const scoreElement = document.getElementById('score');
     const gameOverElement = document.getElementById('game-over');
-    const restartButton = document.getElementById('restart-button');
+    const newGameButton = document.getElementById('new-game-button');
     const gridSize = 4;
     let grid = [];
     let score = 0;
@@ -16,9 +16,9 @@ document.addEventListener('DOMContentLoaded', () => {
         isGameOver = false;
         gameOverElement.style.display = 'none';
         setupGrid();
-        addRandomTile();
-        addRandomTile();
-        updateDisplay();
+        const newTile1 = addRandomTile();
+        const newTile2 = addRandomTile();
+        updateDisplay({ newTiles: [newTile1, newTile2] });
     }
 
     function setupGrid() {
@@ -31,7 +31,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // --- Update Display ---
-    function updateDisplay() {
+    function updateDisplay(animationData = {}) {
+        const { newTiles = [], mergedTiles = [] } = animationData;
         tileContainer.innerHTML = '';
         for (let r = 0; r < gridSize; r++) {
             for (let c = 0; c < gridSize; c++) {
@@ -43,6 +44,15 @@ document.addEventListener('DOMContentLoaded', () => {
                     tile.textContent = tileValue;
                     tile.style.top = `${r * 115 + 15}px`;
                     tile.style.left = `${c * 115 + 15}px`;
+
+                    // Add animation classes
+                    if (newTiles.some(pos => pos.r === r && pos.c === c)) {
+                        tile.classList.add('tile-new');
+                    }
+                    if (mergedTiles.some(pos => pos.r === r && pos.c === c)) {
+                        tile.classList.add('tile-merged');
+                    }
+
                     tileContainer.appendChild(tile);
                 }
             }
@@ -61,36 +71,43 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
         if (emptyCells.length > 0) {
-            const { r, c } = emptyCells[Math.floor(Math.random() * emptyCells.length)];
-            grid[r][c] = Math.random() < 0.9 ? 2 : 4;
+            const pos = emptyCells[Math.floor(Math.random() * emptyCells.length)];
+            grid[pos.r][pos.c] = Math.random() < 0.9 ? 2 : 4;
+            return pos;
         }
+        return null;
     }
 
     // --- Movement Logic ---
-    function handleInput(e) {
+    async function handleInput(e) {
         if (isGameOver) return;
 
         let moved = false;
+        let animationData = { mergedTiles: [] };
+
         switch (e.key) {
             case 'ArrowUp':
-                moved = moveUp();
+                ({ moved, mergedTiles: animationData.mergedTiles } = moveUp());
                 break;
             case 'ArrowDown':
-                moved = moveDown();
+                ({ moved, mergedTiles: animationData.mergedTiles } = moveDown());
                 break;
             case 'ArrowLeft':
-                moved = moveLeft();
+                ({ moved, mergedTiles: animationData.mergedTiles } = moveLeft());
                 break;
             case 'ArrowRight':
-                moved = moveRight();
+                ({ moved, mergedTiles: animationData.mergedTiles } = moveRight());
                 break;
             default:
                 return;
         }
 
         if (moved) {
-            addRandomTile();
-            updateDisplay();
+            const newTile = addRandomTile();
+            if (newTile) {
+                animationData.newTiles = [newTile];
+            }
+            updateDisplay(animationData);
             if (checkGameOver()) {
                 endGame();
             }
@@ -105,48 +122,57 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function combine(row) {
+        const mergedTilesInRow = [];
         for (let i = 0; i < gridSize - 1; i++) {
             if (row[i] !== 0 && row[i] === row[i + 1]) {
                 row[i] *= 2;
                 score += row[i];
                 row[i + 1] = 0;
+                mergedTilesInRow.push(i);
             }
         }
-        return row;
+        return { row, mergedTilesInRow };
     }
 
     function moveLeft() {
         let moved = false;
+        const mergedTiles = [];
         for (let r = 0; r < gridSize; r++) {
             const originalRow = [...grid[r]];
             let row = slide(grid[r]);
-            row = combine(row);
-            row = slide(row);
+            const { row: combinedRow, mergedTilesInRow } = combine(row);
+            row = slide(combinedRow);
+
+            mergedTilesInRow.forEach(c => mergedTiles.push({ r, c }));
+
             grid[r] = row;
             if (JSON.stringify(originalRow) !== JSON.stringify(grid[r])) {
                 moved = true;
             }
         }
-        return moved;
+        return { moved, mergedTiles };
     }
 
     function moveRight() {
         let moved = false;
+        const mergedTiles = [];
         for (let r = 0; r < gridSize; r++) {
             const originalRow = [...grid[r]];
             let row = grid[r].reverse();
             row = slide(row);
-            row = combine(row);
-            row = slide(row);
+            const { row: combinedRow, mergedTilesInRow } = combine(row);
+            row = slide(combinedRow);
+
+            mergedTilesInRow.forEach(c => mergedTiles.push({ r, c: gridSize - 1 - c }));
+
             grid[r] = row.reverse();
             if (JSON.stringify(originalRow) !== JSON.stringify(grid[r])) {
                 moved = true;
             }
         }
-        return moved;
+        return { moved, mergedTiles };
     }
 
-    // Transpose grid to reuse left/right logic for up/down
     function transpose() {
         const newGrid = Array.from({ length: gridSize }, () => Array(gridSize).fill(0));
         for (let r = 0; r < gridSize; r++) {
@@ -159,16 +185,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function moveUp() {
         transpose();
-        const moved = moveLeft();
+        let { moved, mergedTiles } = moveLeft();
         transpose();
-        return moved;
+        // Remap coordinates after transpose
+        mergedTiles = mergedTiles.map(({r, c}) => ({ r: c, c: r }));
+        return { moved, mergedTiles };
     }
 
     function moveDown() {
         transpose();
-        const moved = moveRight();
+        let { moved, mergedTiles } = moveRight();
         transpose();
-        return moved;
+        // Remap coordinates after transpose
+        mergedTiles = mergedTiles.map(({r, c}) => ({ r: c, c: r }));
+        return { moved, mergedTiles };
     }
 
     // --- Game Over Logic ---
@@ -194,7 +224,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Event Listeners ---
     document.addEventListener('keydown', handleInput);
-    restartButton.addEventListener('click', startGame);
+    newGameButton.addEventListener('click', startGame);
 
     // --- Start Game ---
     startGame();
